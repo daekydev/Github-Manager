@@ -1,0 +1,6 @@
+/target
+/dist
+*.log
+.DS_Store
+/desktop/target
+/desktop/Cargo.lock

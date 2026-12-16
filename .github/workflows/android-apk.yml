@@ -1,0 +1,108 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build signed release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-apk-aarch64
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-35" "build-tools;36.0.0" "ndk;29.0.14206865"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+      - name: Install cargo-apk2
+        run: cargo install cargo-apk2 --version 1.6.0
+
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/release.keystore"
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            if [ -z "${KEYSTORE_PASSWORD:-}" ]; then
+              echo "::error::ANDROID_KEYSTORE_PASSWORD secret is required when ANDROID_KEYSTORE_BASE64 is set."
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KS"
+            PASS="$KEYSTORE_PASSWORD"
+            echo "Signing with the keystore from repository secrets."
+          else
+            cp android/keystore/dev.keystore "$KS"
+            PASS="githubmanager-dev"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. The APK is signed with the public development keystore. Do not publish it to a store."
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          GITHUB_CLIENT_ID: ${{ vars.GITHUB_CLIENT_ID }}
+        run: cargo apk2 build --release --target aarch64-linux-android
+
+      - name: Collect APK
+        run: |
+          set -euo pipefail
+          APK=$(find target/release/apk -maxdepth 1 -name '*.apk' | head -n 1)
+          test -n "$APK"
+          mkdir -p dist
+          SAFE_REF=$(printf '%s' "${GITHUB_REF_NAME}" | tr '/' '-')
+          cp "$APK" "dist/GitHubManager-${SAFE_REF}-arm64-v8a.apk"
+          ls -lh dist
+
+      - name: Verify APK signature and manifest
+        run: |
+          set -euo pipefail
+          APK=$(find dist -maxdepth 1 -name '*.apk' | head -n 1)
+          apksigner verify --verbose --print-certs "$APK"
+          aapt2 dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label|native-code):"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitHubManager-APK-${{ github.run_number }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30

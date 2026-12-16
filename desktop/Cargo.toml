@@ -1,0 +1,12 @@
+[package]
+name = "github-manager-desktop"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+# Own workspace so the Android package build (cargo-apk2) only sees the root library target.
+[workspace]
+
+[dependencies]
+github-manager = { path = ".." }
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
