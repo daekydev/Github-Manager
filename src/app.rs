@@ -200,6 +200,7 @@ pub struct ManagerApp {
     delete_results: Option<Vec<DeleteOutcome>>,
 
     storage_error: Option<String>,
+    paste_done_for_press: bool,
 }
 
 impl ManagerApp {
@@ -267,6 +268,7 @@ impl ManagerApp {
             deleting: None,
             delete_results: None,
             storage_error: None,
+            paste_done_for_press: false,
         };
 
         if let (Some(token), Some(login)) = (
@@ -2822,6 +2824,42 @@ impl eframe::App for ManagerApp {
         };
         self.handle_messages(&c);
 
+        // Android has no working system clipboard in egui/winit. Bridge it: when a text field
+        // is focused and the user holds the pointer on it for a short while, paste the system
+        // clipboard at the cursor. This avoids a separate paste button.
+        if IS_ANDROID {
+            let focused = ctx.memory(|m| m.focused()).is_some();
+            if focused {
+                let (down, start, now) = ctx.input(|i| {
+                    (
+                        i.pointer.primary_down(),
+                        i.pointer.press_start_time(),
+                        i.time,
+                    )
+                });
+                if down {
+                    if let Some(start_time) = start {
+                        if now - start_time >= 0.45 && !self.paste_done_for_press {
+                            if let Some(text) = platform::clipboard_get_text() {
+                                let text = text.replace("\r\n", "\n");
+                                if !text.trim().is_empty() {
+                                    ctx.input_mut(|inp| {
+                                        inp.events.push(egui::Event::Paste(text.clone()));
+                                    });
+                                    self.paste_done_for_press = true;
+                                    ctx.request_repaint();
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    self.paste_done_for_press = false;
+                }
+            } else {
+                self.paste_done_for_press = false;
+            }
+        }
+
         if self.token.is_none() || self.user.is_none() {
             egui::CentralPanel::default()
                 .frame(Frame::NONE.fill(BG))
@@ -2906,37 +2944,9 @@ fn paste_row(
     } else {
         available
     };
-    if !IS_ANDROID {
-        return add_editor(ui, target, total);
-    }
-
-    let spacing = 6.0;
-    let button_width = 78.0;
-    let edit_width = (total - button_width - spacing).max(70.0);
-    let mut response: Option<egui::Response> = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let editor = add_editor(ui, target, edit_width);
-        ui.add_space(spacing);
-        let button_height = editor.rect.height().max(34.0);
-        let paste = ui.add(
-            Button::new(RichText::new("Yapıştır").size(12.5).color(TEXT))
-                .fill(SURFACE_2)
-                .min_size(Vec2::new(button_width, button_height)),
-        );
-        if paste.clicked() {
-            if let Some(text) = platform::clipboard_get_text() {
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    target.clear();
-                    target.push_str(trimmed);
-                    ui.ctx().request_repaint();
-                }
-            }
-        }
-        response = Some(editor);
-    });
-    response.expect("paste row has an editor")
+    // On Android the system clipboard is bridged through a long-press on the field (see
+    // `ManagerApp::update`), so no separate paste button is needed.
+    add_editor(ui, target, total)
 }
 
 fn configure_style(ctx: &egui::Context) {
