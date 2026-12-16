@@ -54,6 +54,23 @@ pub fn save_state(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn clipboard_get_text() -> Option<String> {
+    // Desktop text fields get paste from egui/winit; the paste button is Android-only.
+    None
+}
+
+pub fn clipboard_set_text(_text: &str) -> Result<(), String> {
+    Ok(())
+}
+
+pub fn start_background_sync(_text: &str) -> Result<(), String> {
+    Ok(())
+}
+
+pub fn update_sync_notification(_title: &str, _text: &str) {}
+
+pub fn finish_sync_notification(_ok: bool, _title: &str, _text: &str) {}
+
 pub fn open_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let result = std::process::Command::new("xdg-open").arg(url).spawn();

@@ -40,6 +40,7 @@ strip = true
 package = "dev.daeky.githubmanager"
 build_targets = ["aarch64-linux-android"]
 resources = "android/res"
+java_sources = "android/java"
 apk_name = "GitHubManager"
 
 [package.metadata.android.sdk]
@@ -49,7 +50,7 @@ target_sdk_version = 35
 [package.metadata.android.application]
 label = "GitHub Manager"
 icon = "@mipmap/ic_launcher"
-has_code = false
+has_code = true
 theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 
 [[package.metadata.android.application.activity]]
@@ -64,5 +65,19 @@ value = "github_manager"
 actions = ["android.intent.action.MAIN"]
 categories = ["android.intent.category.LAUNCHER"]
 
+[[package.metadata.android.application.service]]
+name = "dev.daeky.githubmanager.SyncService"
+exported = false
+foreground_service_type = "dataSync"
+
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_DATA_SYNC"

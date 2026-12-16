@@ -614,6 +614,11 @@ impl ManagerApp {
             return;
         };
 
+        if let Err(err) = platform::start_background_sync("Başlatılıyor...") {
+            self.publish_error = Some(err);
+            return;
+        }
+
         self.publishing = true;
         self.publish_result = None;
         self.publish_error = None;
@@ -627,14 +632,33 @@ impl ManagerApp {
         thread::spawn(move || {
             let client = GitHubClient::new(token);
             let progress_ctx = c.clone();
-            let result = sync::publish(
-                &client,
-                &request,
-                &title,
-                &description,
-                &move |text| progress_ctx.send(Msg::PublishProgress(text)),
-            )
-            .map_err(|err| err.to_string());
+            let last_notify = std::cell::Cell::new(Instant::now() - Duration::from_secs(5));
+            let progress = move |text: String| {
+                progress_ctx.send(Msg::PublishProgress(text.clone()));
+                if last_notify.get().elapsed() >= Duration::from_millis(600) {
+                    last_notify.set(Instant::now());
+                    platform::update_sync_notification("Public repoya yayınlanıyor", &text);
+                }
+            };
+            let result = sync::publish(&client, &request, &title, &description, &progress)
+                .map_err(|err| err.to_string());
+            match &result {
+                Ok(publish) => platform::finish_sync_notification(
+                    true,
+                    "Public repoya yayınlandı",
+                    &format!(
+                        "{} · {} · {}",
+                        publish.target,
+                        publish.target_branch,
+                        short_sha(&publish.commit_sha)
+                    ),
+                ),
+                Err(err) => platform::finish_sync_notification(
+                    false,
+                    "Yayın başarısız",
+                    &clip(err, 240),
+                ),
+            }
             c.send(Msg::PublishDone(result));
         });
     }
@@ -974,10 +998,17 @@ impl ManagerApp {
                                         .size(13.0)
                                         .color(MUTED),
                                 );
-                                ui.add(
-                                    TextEdit::singleline(&mut self.oauth_client_id)
-                                        .hint_text("GitHub OAuth App Client ID")
-                                        .desired_width(f32::INFINITY),
+                                paste_row(
+                                    ui,
+                                    &mut self.oauth_client_id,
+                                    f32::INFINITY,
+                                    |ui, value, width| {
+                                        ui.add(
+                                            TextEdit::singleline(value)
+                                                .hint_text("GitHub OAuth App Client ID")
+                                                .desired_width(width),
+                                        )
+                                    },
                                 );
                             });
                             if !default_client_id().is_empty()
@@ -1178,13 +1209,26 @@ impl ManagerApp {
                                 .wrap(),
                             );
                             ui.add_space(4.0);
-                            let pat_resp = ui.add_enabled(
-                                !self.login_in_progress,
-                                TextEdit::singleline(&mut self.pat_input)
-                                    .password(true)
-                                    .hint_text("ghp_... veya github_pat_...")
-                                    .desired_width(f32::INFINITY),
-                            );
+                            let pat_enabled = !self.login_in_progress;
+                            let pat_resp = ui
+                                .add_enabled_ui(pat_enabled, |ui| {
+                                    paste_row(
+                                        ui,
+                                        &mut self.pat_input,
+                                        f32::INFINITY,
+                                        |ui, value, width| {
+                                            ui.add(
+                                                TextEdit::singleline(value)
+                                                    .password(true)
+                                                    .hint_text(
+                                                        "ghp_... veya github_pat_...",
+                                                    )
+                                                    .desired_width(width),
+                                            )
+                                        },
+                                    )
+                                })
+                                .inner;
                             if pat_resp.lost_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
                             {
@@ -1233,6 +1277,11 @@ impl ManagerApp {
             });
 
         if copy_code {
+            if IS_ANDROID {
+                if let Err(err) = platform::clipboard_set_text(&copied_text) {
+                    self.browser_error = Some(err);
+                }
+            }
             ui.ctx().copy_text(copied_text);
         }
         if reopen_browser {
@@ -1384,10 +1433,17 @@ impl ManagerApp {
                         let gap = 8.0;
                         let refresh_width = 92.0;
                         let search_width = (ui.available_width() - refresh_width - gap).max(110.0);
-                        ui.add_sized(
-                            [search_width, 42.0],
-                            TextEdit::singleline(&mut self.repo_search)
-                                .hint_text("Repo ara (ad veya açıklama)"),
+                        paste_row(
+                            ui,
+                            &mut self.repo_search,
+                            search_width,
+                            |ui, value, width| {
+                                ui.add_sized(
+                                    [width, 42.0],
+                                    TextEdit::singleline(value)
+                                        .hint_text("Repo ara (ad veya açıklama)"),
+                                )
+                            },
                         );
                         ui.add_space(gap);
                         if ui
@@ -1818,44 +1874,41 @@ impl ManagerApp {
                         card().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             section_title(ui, "2", "Dallar");
-                            let gap = 10.0;
-                            let field_width = ((ui.available_width() - gap) / 2.0).max(90.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                ui.vertical(|ui| {
-                                    ui.set_width(field_width);
-                                    ui.label(
-                                        RichText::new("Kaynak dal")
-                                            .size(12.5)
-                                            .color(MUTED),
-                                    );
-                                    let resp = ui.add_sized(
-                                        [field_width, 40.0],
-                                        TextEdit::singleline(&mut self.source_branch)
-                                            .hint_text("main"),
-                                    );
-                                    if resp.changed() {
-                                        form_changed = true;
-                                    }
-                                });
-                                ui.add_space(gap);
-                                ui.vertical(|ui| {
-                                    ui.set_width(field_width);
-                                    ui.label(
-                                        RichText::new("Hedef dal")
-                                            .size(12.5)
-                                            .color(MUTED),
-                                    );
-                                    let resp = ui.add_sized(
-                                        [field_width, 40.0],
-                                        TextEdit::singleline(&mut self.target_branch)
-                                            .hint_text("main"),
-                                    );
-                                    if resp.changed() {
-                                        form_changed = true;
-                                    }
-                                });
-                            });
+                            ui.label(
+                                RichText::new("Kaynak dal").size(12.5).color(MUTED),
+                            );
+                            let resp = paste_row(
+                                ui,
+                                &mut self.source_branch,
+                                f32::INFINITY,
+                                |ui, value, width| {
+                                    ui.add_sized(
+                                        [width, 40.0],
+                                        TextEdit::singleline(value).hint_text("main"),
+                                    )
+                                },
+                            );
+                            if resp.changed() {
+                                form_changed = true;
+                            }
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Hedef dal").size(12.5).color(MUTED),
+                            );
+                            let resp = paste_row(
+                                ui,
+                                &mut self.target_branch,
+                                f32::INFINITY,
+                                |ui, value, width| {
+                                    ui.add_sized(
+                                        [width, 40.0],
+                                        TextEdit::singleline(value).hint_text("main"),
+                                    )
+                                },
+                            );
+                            if resp.changed() {
+                                form_changed = true;
+                            }
                             ui.label(
                                 RichText::new(
                                     "Hedef dal yoksa hedefin varsayılan dalından oluşturulur.",
@@ -1873,10 +1926,17 @@ impl ManagerApp {
                             ui.label(
                                 RichText::new("Başlık (zorunlu)").size(12.5).color(MUTED),
                             );
-                            ui.add(
-                                TextEdit::singleline(&mut self.commit_title)
-                                    .hint_text("Örn. Yeni özellikleri yayınla")
-                                    .desired_width(f32::INFINITY),
+                            paste_row(
+                                ui,
+                                &mut self.commit_title,
+                                f32::INFINITY,
+                                |ui, value, width| {
+                                    ui.add(
+                                        TextEdit::singleline(value)
+                                            .hint_text("Örn. Yeni özellikleri yayınla")
+                                            .desired_width(width),
+                                    )
+                                },
                             );
                             ui.add_space(2.0);
                             ui.label(
@@ -1884,11 +1944,18 @@ impl ManagerApp {
                                     .size(12.5)
                                     .color(MUTED),
                             );
-                            ui.add(
-                                TextEdit::multiline(&mut self.commit_description)
-                                    .hint_text("Bu yayında neler değişti?")
-                                    .desired_rows(3)
-                                    .desired_width(f32::INFINITY),
+                            paste_row(
+                                ui,
+                                &mut self.commit_description,
+                                f32::INFINITY,
+                                |ui, value, width| {
+                                    ui.add(
+                                        TextEdit::multiline(value)
+                                            .hint_text("Bu yayında neler değişti?")
+                                            .desired_rows(3)
+                                            .desired_width(width),
+                                    )
+                                },
                             );
                         });
                         ui.add_space(8.0);
@@ -2326,11 +2393,13 @@ impl ManagerApp {
                             }
                         });
                     });
-                    ui.add(
-                        TextEdit::singleline(&mut search)
-                            .hint_text("Repo ara (ad veya açıklama)")
-                            .desired_width(f32::INFINITY),
-                    );
+                    paste_row(ui, &mut search, f32::INFINITY, |ui, value, width| {
+                        ui.add(
+                            TextEdit::singleline(value)
+                                .hint_text("Repo ara (ad veya açıklama)")
+                                .desired_width(width),
+                        )
+                    });
                     ui.add_space(2.0);
 
                     if repos.is_empty() {
@@ -2526,10 +2595,17 @@ impl ManagerApp {
                     )
                     .wrap(),
                 );
-                ui.add(
-                    TextEdit::singleline(&mut self.delete_confirm_text)
-                        .hint_text("SIL")
-                        .desired_width(f32::INFINITY),
+                paste_row(
+                    ui,
+                    &mut self.delete_confirm_text,
+                    f32::INFINITY,
+                    |ui, value, width| {
+                        ui.add(
+                            TextEdit::singleline(value)
+                                .hint_text("SIL")
+                                .desired_width(width),
+                        )
+                    },
                 );
                 ui.add_space(4.0);
                 let can_confirm = self.delete_confirm_text.trim() == "SIL"
@@ -2814,6 +2890,54 @@ impl eframe::App for ManagerApp {
 // ----------------------------------------------------------------------
 // Visual helpers
 // ----------------------------------------------------------------------
+
+/// Renders a text editor. On Android a paste button is placed next to it because the
+/// winit/egui clipboard has no Android implementation. `total_width` is the width of the
+/// editor plus the paste button (use `f32::INFINITY` for the available width).
+fn paste_row(
+    ui: &mut Ui,
+    target: &mut String,
+    total_width: f32,
+    add_editor: impl FnOnce(&mut Ui, &mut String, f32) -> egui::Response,
+) -> egui::Response {
+    let available = ui.available_width();
+    let total = if total_width.is_finite() {
+        total_width.min(available)
+    } else {
+        available
+    };
+    if !IS_ANDROID {
+        return add_editor(ui, target, total);
+    }
+
+    let spacing = 6.0;
+    let button_width = 78.0;
+    let edit_width = (total - button_width - spacing).max(70.0);
+    let mut response: Option<egui::Response> = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let editor = add_editor(ui, target, edit_width);
+        ui.add_space(spacing);
+        let button_height = editor.rect.height().max(34.0);
+        let paste = ui.add(
+            Button::new(RichText::new("Yapıştır").size(12.5).color(TEXT))
+                .fill(SURFACE_2)
+                .min_size(Vec2::new(button_width, button_height)),
+        );
+        if paste.clicked() {
+            if let Some(text) = platform::clipboard_get_text() {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    target.clear();
+                    target.push_str(trimmed);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+        response = Some(editor);
+    });
+    response.expect("paste row has an editor")
+}
 
 fn configure_style(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();

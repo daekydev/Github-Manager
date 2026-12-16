@@ -10,6 +10,7 @@ const PREFS_NAME: &str = "github_manager";
 const STATE_KEY: &str = "state_v1";
 const MODE_PRIVATE: i32 = 0;
 const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
+const PLATFORM_CLASS: &str = "dev/daeky/githubmanager/Platform";
 
 fn jni_err(context: &str, err: impl std::fmt::Display) -> String {
     format!("{context}: {err}")
@@ -117,6 +118,135 @@ pub fn save_state(value: &str) -> Result<(), String> {
             .map_err(|err| jni_err("Durum kaydedilemedi", err))?;
         Ok(())
     })
+}
+
+/// Reads text from the Android clipboard. Returns `None` when the clipboard is empty or
+/// cannot be read.
+pub fn clipboard_get_text() -> Option<String> {
+    let result = with_context(|env, context| {
+        let value = env
+            .call_static_method(
+                PLATFORM_CLASS,
+                "getClipboard",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[JValue::Object(context)],
+            )
+            .map_err(|err| jni_err("Pano okunamadı", err))?;
+        let obj = value
+            .l()
+            .map_err(|err| jni_err("Pano sonucu alınamadı", err))?;
+        if env.is_same_object(&obj, JObject::null()).unwrap_or(false) {
+            return Ok(String::new());
+        }
+        let text: String = env
+            .get_string(&JString::from(obj))
+            .map_err(|err| jni_err("Pano metni dönüştürülemedi", err))?
+            .into();
+        Ok(text)
+    });
+    match result {
+        Ok(text) if !text.is_empty() => Some(text),
+        Ok(_) => None,
+        Err(err) => {
+            log::warn!("clipboard_get_text failed: {err}");
+            None
+        }
+    }
+}
+
+/// Copies text to the Android clipboard so the user can paste it in other apps.
+pub fn clipboard_set_text(text: &str) -> Result<(), String> {
+    with_context(|env, context| {
+        let java_text = env
+            .new_string(text)
+            .map_err(|err| jni_err("Pano metni kodlanamadı", err))?;
+        let java_text_obj = JObject::from(java_text);
+        env.call_static_method(
+            PLATFORM_CLASS,
+            "setClipboard",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[JValue::Object(context), JValue::Object(&java_text_obj)],
+        )
+        .map_err(|err| jni_err("Pano metni kopyalanamadı", err))?;
+        Ok(())
+    })
+}
+
+/// Starts the foreground service so the publish job keeps running while the app is in the
+/// background, and shows the ongoing progress notification.
+pub fn start_background_sync(text: &str) -> Result<(), String> {
+    with_context(|env, context| {
+        let java_text = env
+            .new_string(text)
+            .map_err(|err| jni_err("Bildirim metni kodlanamadı", err))?;
+        let java_text_obj = JObject::from(java_text);
+        env.call_static_method(
+            PLATFORM_CLASS,
+            "startSync",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[JValue::Object(context), JValue::Object(&java_text_obj)],
+        )
+        .map_err(|err| jni_err("Arka plan servisi başlatılamadı", err))?;
+        Ok(())
+    })
+}
+
+pub fn update_sync_notification(title: &str, text: &str) {
+    let result = with_context(|env, context| {
+        let java_title = env
+            .new_string(title)
+            .map_err(|err| jni_err("Bildirim başlığı kodlanamadı", err))?;
+        let java_text = env
+            .new_string(text)
+            .map_err(|err| jni_err("Bildirim metni kodlanamadı", err))?;
+        let title_obj = JObject::from(java_title);
+        let text_obj = JObject::from(java_text);
+        env.call_static_method(
+            PLATFORM_CLASS,
+            "updateSyncProgress",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                JValue::Object(context),
+                JValue::Object(&title_obj),
+                JValue::Object(&text_obj),
+            ],
+        )
+        .map_err(|err| jni_err("Bildirim güncellenemedi", err))?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        log::warn!("update_sync_notification failed: {err}");
+    }
+}
+
+/// Posts the final success/failure notification and stops the foreground service.
+pub fn finish_sync_notification(ok: bool, title: &str, text: &str) {
+    let result = with_context(|env, context| {
+        let java_title = env
+            .new_string(title)
+            .map_err(|err| jni_err("Bildirim başlığı kodlanamadı", err))?;
+        let java_text = env
+            .new_string(text)
+            .map_err(|err| jni_err("Bildirim metni kodlanamadı", err))?;
+        let title_obj = JObject::from(java_title);
+        let text_obj = JObject::from(java_text);
+        env.call_static_method(
+            PLATFORM_CLASS,
+            "finishSync",
+            "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;)V",
+            &[
+                JValue::Object(context),
+                JValue::Bool(ok as u8),
+                JValue::Object(&title_obj),
+                JValue::Object(&text_obj),
+            ],
+        )
+        .map_err(|err| jni_err("Bildirim tamamlanamadı", err))?;
+        Ok(())
+    });
+    if let Err(err) = result {
+        log::warn!("finish_sync_notification failed: {err}");
+    }
 }
 
 pub fn open_url(url: &str) -> Result<(), String> {

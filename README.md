@@ -1,6 +1,6 @@
 # GitHub Manager
 
-Android için Rust ile yazılmış, tamamen yerel (native) bir GitHub yöneticisi. WebView, JavaScript veya Kotlin/Java arayüz kodu yoktur: arayüz `egui`/`eframe` ile OpenGL ES üzerinde, tüm GitHub işlemleri Rust içinden HTTPS ile çalışır.
+Android için Rust ile yazılmış, tamamen yerel (native) bir GitHub yöneticisi. WebView, JavaScript veya Kotlin/Java arayüz kodu yoktur: arayüz `egui`/`eframe` ile OpenGL ES üzerinde, tüm GitHub işlemleri Rust içinden HTTPS ile çalışır. Yalnızca pano, bildirim ve ön plan servisi için küçük bir Java köprüsü vardır.
 
 ## Özellikler
 
@@ -19,6 +19,8 @@ Android için Rust ile yazılmış, tamamen yerel (native) bir GitHub yöneticis
   - Hedef repoda olup kaynakta olmayan dosyalar silinir; hedef repo kaynakla birebir eşitlenir
   - Hedef dal yoksa, hedefin varsayılan dalından yeni dal oluşturulur
   - Commit bağlantısını tarayıcıda açma
+  - Yayınlama arka planda çalışır: uygulamadan çıksan bile ön plan servisi işlemi sürdürür
+  - İlerleme ve sonuç Android bildirimlerinde gösterilir; bildirime dokununca uygulama açılır
 - **Güvenlik**
   - Hedef repo **public** olmalıdır; private repo hedef olarak seçilemez
   - Silme işlemi ayrı bir onay penceresi ve `SIL` yazımı ister
@@ -77,6 +79,10 @@ Yayınlama, GitHub Git Data API ile çalışır:
 5. Hedef dal hızlı ileri sarılır (`force: false`); dal yoksa oluşturulur. Bu sırada dal başka biri tarafından değiştirilirse işlem güvenli biçimde hata verir.
 
 Cihazda klonlama gerekmez; tüm işlem GitHub API üzerinden yapılır.
+
+Yayın başladığında Android bir ön plan servisi başlatır. Uygulama arka plana geçse veya ekran kapansa bile işlem sürer. Bildirimde dosya ilerlemesi güncellenir; işlem bitince başarılı ya da başarısız sonuç ayrı bir bildirimle gösterilir. Bildirime dokunmak uygulamayı açar. İlk yayında Android bildirim izni isteyebilir.
+
+Android'de metin alanlarının yanında **Yapıştır** düğmesi vardır; panodaki metni alana yapıştırır.
 
 ## Sınırlar
 
@@ -155,8 +161,9 @@ APK çıktısı: `target/release/apk/GitHubManager.apk`.
 | `src/app.rs` | egui arayüzü: giriş, repolar, senkronizasyon, toplu silme, modaller |
 | `src/github.rs` | GitHub REST istemcisi, OAuth Device Flow, veri tipleri |
 | `src/sync.rs` | Ağaç karşılaştırma, blob/tree/commit/ref işlemleriyle yayınlama |
-| `src/platform/android.rs` | JNI: tarayıcı açma, özel `SharedPreferences` ile durum saklama |
+| `src/platform/android.rs` | JNI: tarayıcı açma, pano, bildirim, özel `SharedPreferences` ile durum saklama |
 | `src/platform/desktop.rs` | Masaüstü geliştirme karşılıkları |
+| `android/java/` | Pano, bildirim ve ön plan servisi için küçük Java köprüsü (arayüz yok) |
 | `src/lib.rs`, `desktop/` | Android (`android_main`) ve masaüstü giriş noktası |
 | `android/res/` | Uygulama simgeleri |
 | `.github/workflows/android-apk.yml` | İmzalı APK derleme iş akışı |
