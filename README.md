@@ -82,7 +82,7 @@ Cihazda klonlama gerekmez; tüm işlem GitHub API üzerinden yapılır.
 
 Yayın başladığında Android bir ön plan servisi başlatır. Uygulama arka plana geçse veya ekran kapansa bile işlem sürer. Bildirimde dosya ilerlemesi güncellenir; işlem bitince başarılı ya da başarısız sonuç ayrı bir bildirimle gösterilir. Bildirime dokunmak uygulamayı açar. İlk yayında Android bildirim izni isteyebilir.
 
-Android'de metin alanlarının yanında **Yapıştır** düğmesi vardır; panodaki metni alana yapıştırır.
+Android'de panodan yapıştırmak için bir metin alanına yaklaşık yarım saniye basılı tutun; alan odaklandığında sistem panosundaki metin imleç konumuna yapıştırılır. Ayrı bir yapıştırma düğmesi yoktur.
 
 ## Sınırlar
 
