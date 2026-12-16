@@ -2840,13 +2840,15 @@ impl eframe::App for ManagerApp {
                 if down {
                     if let Some(start_time) = start {
                         if now - start_time >= 0.45 && !self.paste_done_for_press {
+                            // Mark this press as handled immediately so a slow or empty clipboard
+                            // cannot make us repeat the JNI call on every following frame.
+                            self.paste_done_for_press = true;
                             if let Some(text) = platform::clipboard_get_text() {
-                                let text = text.replace("\r\n", "\n");
+                                let text = text.replace("\r\n", "\n").replace('\r', "\n");
                                 if !text.trim().is_empty() {
                                     ctx.input_mut(|inp| {
-                                        inp.events.push(egui::Event::Paste(text.clone()));
+                                        inp.events.push(egui::Event::Paste(text));
                                     });
-                                    self.paste_done_for_press = true;
                                     ctx.request_repaint();
                                 }
                             }
